@@ -31,11 +31,13 @@ $settingsPath = Join-Path $settingsDir 'settings.json'
 $legacyPath = Join-Path $settingsDir 'coin.txt'
 $script:selected = @('ETHUSDT', 'BTCUSDT')
 $script:visibleCount = 2
+$script:savedPosition = $null
 try {
     if (Test-Path -LiteralPath $settingsPath) {
         $saved = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if (@($saved.symbols).Count -ge 2 -and $saved.symbols[0] -match '^[A-Z0-9]+USDT$' -and $saved.symbols[1] -match '^[A-Z0-9]+USDT$') { $script:selected = @($saved.symbols[0], $saved.symbols[1]) }
         if ([int]$saved.visibleCount -in @(1,2)) { $script:visibleCount = [int]$saved.visibleCount }
+        if ($null -ne $saved.x -and $null -ne $saved.y) { $script:savedPosition = [System.Drawing.Point]::new([int]$saved.x,[int]$saved.y) }
     } elseif (Test-Path -LiteralPath $legacyPath) {
         $old = (Get-Content -LiteralPath $legacyPath -Raw).Trim()
         if ($old -in @('ETH','BTC')) { $script:selected[0] = $old + 'USDT'; $script:selected[1] = if ($old -eq 'ETH') { 'BTCUSDT' } else { 'ETHUSDT' } }
@@ -82,14 +84,16 @@ $context = [System.Windows.Forms.ContextMenuStrip]::new()
 $oneItem = $context.Items.Add('只显示一组')
 $twoItem = $context.Items.Add('显示两组')
 $refreshItem = $context.Items.Add('刷新行情与排行')
-$resetItem = $context.Items.Add('回到任务栏左侧')
+$resetItem = $context.Items.Add('回到屏幕顶部居中')
 [void]$context.Items.Add('-')
 $exitItem = $context.Items.Add('退出')
 foreach ($slot in $script:slots) { $slot.label.ContextMenuStrip = $context }
 $form.ContextMenuStrip = $context
 
 function Save-Settings {
-    @{ symbols=@($script:selected); visibleCount=$script:visibleCount } | ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+    $x=$null; $y=$null
+    if ($script:manualPosition) { $x=$form.Location.X; $y=$form.Location.Y }
+    @{ symbols=@($script:selected); visibleCount=$script:visibleCount; x=$x; y=$y } | ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsPath -Encoding UTF8
 }
 function Update-Size {
     $script:slots[1].label.Visible = ($script:visibleCount -eq 2)
@@ -97,17 +101,16 @@ function Update-Size {
     $oneItem.Checked = ($script:visibleCount -eq 1)
     $twoItem.Checked = ($script:visibleCount -eq 2)
 }
-function Move-ToTaskbar {
-    $handle = [TaskbarNative]::FindWindow('Shell_TrayWnd', $null)
-    $rect = [TaskbarNative+RECT]::new()
-    if ($handle -ne [IntPtr]::Zero -and [TaskbarNative]::GetWindowRect($handle, [ref]$rect)) {
-        $w=$rect.Right-$rect.Left; $h=$rect.Bottom-$rect.Top
-        if ($w -gt $h) { $form.Location = [System.Drawing.Point]::new(($rect.Left+2),($rect.Top+[Math]::Max(0,[int](($h-$form.Height)/2)))) }
-        else { $form.Location = [System.Drawing.Point]::new($rect.Left,($rect.Top+2)) }
-    } else {
-        $area=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-        $form.Location=[System.Drawing.Point]::new($area.Left,($area.Bottom-$form.Height))
+function Move-ToScreenTop {
+    $area=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $form.Location=[System.Drawing.Point]::new(($area.Left+[Math]::Max(0,[int](($area.Width-$form.Width)/2))),$area.Top)
+}
+function Test-VisiblePosition($location) {
+    $bounds=[System.Drawing.Rectangle]::new($location,$form.Size)
+    foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
+        if ($screen.WorkingArea.Contains($bounds)) { return $true }
     }
+    return $false
 }
 function Show-WidgetOnTop {
     if (-not $form.Visible) { $form.Show() }
@@ -199,7 +202,7 @@ function Open-SymbolMenu($index) {
 $oneItem.Add_Click({ $script:visibleCount=1; Update-Size; Save-Settings })
 $twoItem.Add_Click({ $script:visibleCount=2; Update-Size; Save-Settings; $script:slots[1].next=[datetime]::MinValue })
 $refreshItem.Add_Click({ foreach($slot in $script:slots){$slot.next=[datetime]::MinValue}; $script:nextRanking=[datetime]::MinValue })
-$resetItem.Add_Click({ $script:manualPosition=$false; Move-ToTaskbar; Show-WidgetOnTop })
+$resetItem.Add_Click({ $script:manualPosition=$false; Move-ToScreenTop; Save-Settings; Show-WidgetOnTop })
 $exitItem.Add_Click({ $form.Close() })
 foreach ($slot in $script:slots) {
     $slot.label.Add_MouseDown({ if ($_.Button -eq [System.Windows.Forms.MouseButtons]::Left) { $script:mouseDownPoint=[System.Windows.Forms.Cursor]::Position; $script:dragging=$false } })
@@ -209,6 +212,7 @@ foreach ($slot in $script:slots) {
             if ([Math]::Abs($p.X-$script:mouseDownPoint.X) -gt 5 -or [Math]::Abs($p.Y-$script:mouseDownPoint.Y) -gt 5) {
                 $script:dragging=$true; $script:manualPosition=$true
                 [void][TaskbarNative]::ReleaseCapture(); [void][TaskbarNative]::SendMessage($form.Handle,0xA1,[IntPtr]2,[IntPtr]::Zero)
+                Save-Settings
             }
         }
     })
@@ -217,7 +221,11 @@ foreach ($slot in $script:slots) {
 $timer=[System.Windows.Forms.Timer]::new()
 $timer.Interval=500
 $timer.Add_Tick({
-    if (Test-Path -LiteralPath $showSignalPath) { Remove-Item -LiteralPath $showSignalPath -Force -ErrorAction SilentlyContinue; $script:manualPosition=$false; Move-ToTaskbar; Show-WidgetOnTop }
+    if (Test-Path -LiteralPath $showSignalPath) {
+        Remove-Item -LiteralPath $showSignalPath -Force -ErrorAction SilentlyContinue
+        if (-not (Test-VisiblePosition $form.Location)) { $script:manualPosition=$false; Move-ToScreenTop; Save-Settings }
+        Show-WidgetOnTop
+    }
     for ($i=0; $i -lt $script:visibleCount; $i++) {
         $slot=$script:slots[$i]
         if ($null -ne $slot.task -and $slot.task.IsCompleted) {
@@ -242,10 +250,11 @@ $timer.Add_Tick({
     }
     if ($null -ne $script:rankTasks) { Finish-RankRequests }
     if ($null -eq $script:rankTasks -and [datetime]::Now -ge $script:nextRanking) { Start-RankRequests }
-    if (-not $script:manualPosition) { Move-ToTaskbar }
+    if (-not $script:manualPosition) { Move-ToScreenTop }
     if ([datetime]::Now -ge $script:nextRaise) { Show-WidgetOnTop; $script:nextRaise=[datetime]::Now.AddSeconds(3) }
 })
 Update-Size
-$form.Add_Shown({ Move-ToTaskbar; Show-WidgetOnTop; $timer.Start(); Start-RankRequests })
+if ($null -ne $script:savedPosition -and (Test-VisiblePosition $script:savedPosition)) { $form.Location=$script:savedPosition; $script:manualPosition=$true }
+$form.Add_Shown({ if (-not $script:manualPosition) { Move-ToScreenTop }; Show-WidgetOnTop; $timer.Start(); Start-RankRequests })
 $form.Add_FormClosed({ $timer.Stop(); $timer.Dispose(); $client.Dispose(); $tip.Dispose(); $instanceMutex.ReleaseMutex(); $instanceMutex.Dispose() })
 [System.Windows.Forms.Application]::Run($form)
