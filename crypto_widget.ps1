@@ -81,6 +81,7 @@ for ($i = 0; $i -lt 2; $i++) {
 }
 
 $context = [System.Windows.Forms.ContextMenuStrip]::new()
+$script:symbolMenu = [System.Windows.Forms.ContextMenuStrip]::new()
 $oneItem = $context.Items.Add('只显示一组')
 $twoItem = $context.Items.Add('显示两组')
 $refreshItem = $context.Items.Add('刷新行情与排行')
@@ -175,7 +176,13 @@ function Select-Symbol($index,$symbol) {
     Save-Settings
 }
 function Open-SymbolMenu($index) {
-    $menu=[System.Windows.Forms.ContextMenuStrip]::new()
+    $menu=$script:symbolMenu
+    if ($menu.Visible) { $menu.Close() }
+    while ($menu.Items.Count -gt 0) {
+        $oldItem=$menu.Items[0]
+        $menu.Items.Remove($oldItem)
+        $oldItem.Dispose()
+    }
     $heading=$menu.Items.Add(('第 {0} 组：选择行情' -f ($index+1)))
     $heading.Enabled=$false
     foreach ($category in @('crypto','stock')) {
@@ -183,7 +190,7 @@ function Open-SymbolMenu($index) {
         $ranking=if ($category -eq 'crypto') { $script:cryptoRanking } else { $script:stockRanking }
         $group=[System.Windows.Forms.ToolStripMenuItem]::new($title)
         [void]$menu.Items.Add($group)
-        if (@($ranking).Count -eq 0) { $empty=$group.DropDownItems.Add($script:rankingStatus); $empty.Enabled=$false }
+        if ($null -eq $ranking -or @($ranking).Count -eq 0) { $empty=$group.DropDownItems.Add($script:rankingStatus); $empty.Enabled=$false }
         else {
             foreach ($entry in $ranking) {
                 $item=[System.Windows.Forms.ToolStripMenuItem]::new($entry.symbol)
@@ -196,7 +203,6 @@ function Open-SymbolMenu($index) {
     }
     [void]$menu.Items.Add('-')
     $statusItem=$menu.Items.Add($script:rankingStatus); $statusItem.Enabled=$false
-    $menu.Add_Closed({ param($sender,$eventArgs) $sender.Dispose() })
     $menu.Show($script:slots[$index].label,[System.Drawing.Point]::new(0,-5))
 }
 $oneItem.Add_Click({ $script:visibleCount=1; Update-Size; Save-Settings })
@@ -251,10 +257,10 @@ $timer.Add_Tick({
     if ($null -ne $script:rankTasks) { Finish-RankRequests }
     if ($null -eq $script:rankTasks -and [datetime]::Now -ge $script:nextRanking) { Start-RankRequests }
     if (-not $script:manualPosition) { Move-ToScreenTop }
-    if ([datetime]::Now -ge $script:nextRaise) { Show-WidgetOnTop; $script:nextRaise=[datetime]::Now.AddSeconds(3) }
+    if ([datetime]::Now -ge $script:nextRaise -and -not $script:symbolMenu.Visible -and -not $context.Visible) { Show-WidgetOnTop; $script:nextRaise=[datetime]::Now.AddSeconds(3) }
 })
 Update-Size
 if ($null -ne $script:savedPosition -and (Test-VisiblePosition $script:savedPosition)) { $form.Location=$script:savedPosition; $script:manualPosition=$true }
 $form.Add_Shown({ if (-not $script:manualPosition) { Move-ToScreenTop }; Show-WidgetOnTop; $timer.Start(); Start-RankRequests })
-$form.Add_FormClosed({ $timer.Stop(); $timer.Dispose(); $client.Dispose(); $tip.Dispose(); $instanceMutex.ReleaseMutex(); $instanceMutex.Dispose() })
+$form.Add_FormClosed({ $timer.Stop(); $timer.Dispose(); $symbolMenu.Dispose(); $context.Dispose(); $client.Dispose(); $tip.Dispose(); $instanceMutex.ReleaseMutex(); $instanceMutex.Dispose() })
 [System.Windows.Forms.Application]::Run($form)
