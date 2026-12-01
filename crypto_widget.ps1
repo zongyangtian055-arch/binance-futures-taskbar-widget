@@ -2,6 +2,7 @@
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Net.Http
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+$script:appVersion = '1.2.2'
 
 $settingsDir = Join-Path $env:LOCALAPPDATA 'BinanceTaskbarWidget'
 [void][System.IO.Directory]::CreateDirectory($settingsDir)
@@ -87,6 +88,8 @@ $twoItem = $context.Items.Add('显示两组')
 $refreshItem = $context.Items.Add('刷新行情与排行')
 $resetItem = $context.Items.Add('回到屏幕顶部居中')
 [void]$context.Items.Add('-')
+$versionItem = $context.Items.Add(('版本 v{0}' -f $script:appVersion))
+$versionItem.Enabled = $false
 $exitItem = $context.Items.Add('退出')
 foreach ($slot in $script:slots) { $slot.label.ContextMenuStrip = $context }
 $form.ContextMenuStrip = $context
@@ -262,5 +265,5 @@ $timer.Add_Tick({
 Update-Size
 if ($null -ne $script:savedPosition -and (Test-VisiblePosition $script:savedPosition)) { $form.Location=$script:savedPosition; $script:manualPosition=$true }
 $form.Add_Shown({ if (-not $script:manualPosition) { Move-ToScreenTop }; Show-WidgetOnTop; $timer.Start(); Start-RankRequests })
-$form.Add_FormClosed({ $timer.Stop(); $timer.Dispose(); $symbolMenu.Dispose(); $context.Dispose(); $client.Dispose(); $tip.Dispose(); $instanceMutex.ReleaseMutex(); $instanceMutex.Dispose() })
+$form.Add_FormClosed({ $timer.Stop(); $timer.Dispose(); $client.Dispose(); $tip.Dispose(); $instanceMutex.ReleaseMutex(); $instanceMutex.Dispose() })
 [System.Windows.Forms.Application]::Run($form)
