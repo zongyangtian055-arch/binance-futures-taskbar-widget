@@ -2,7 +2,7 @@
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Net.Http
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
-$script:appVersion = '1.3.0'
+$script:appVersion = '1.3.1'
 
 $settingsDir = Join-Path $env:LOCALAPPDATA 'BinanceTaskbarWidget'
 [void][System.IO.Directory]::CreateDirectory($settingsDir)
@@ -70,6 +70,20 @@ $script:nextNews = [datetime]::MinValue
 $script:newsStatus = '金十快讯：正在连接'
 $script:newsOffset = 0
 $script:nextClock = [datetime]::MinValue
+$script:priceWidth = 154
+$script:clockWidth = 140
+$script:cardGap = 3
+$script:priceFonts = @(
+    [System.Drawing.Font]::new('Segoe UI',9,[System.Drawing.FontStyle]::Bold),
+    [System.Drawing.Font]::new('Segoe UI',8,[System.Drawing.FontStyle]::Bold),
+    [System.Drawing.Font]::new('Segoe UI',7,[System.Drawing.FontStyle]::Bold),
+    [System.Drawing.Font]::new('Segoe UI',6,[System.Drawing.FontStyle]::Bold)
+)
+$script:clockFonts = @(
+    [System.Drawing.Font]::new('Microsoft YaHei UI',9,[System.Drawing.FontStyle]::Bold),
+    [System.Drawing.Font]::new('Microsoft YaHei UI',8,[System.Drawing.FontStyle]::Bold),
+    [System.Drawing.Font]::new('Microsoft YaHei UI',7,[System.Drawing.FontStyle]::Bold)
+)
 $client = [System.Net.Http.HttpClient]::new()
 $client.Timeout = [TimeSpan]::FromSeconds(15)
 $client.DefaultRequestHeaders.UserAgent.ParseAdd('WindowsCryptoPriceWidget/2.0')
@@ -85,17 +99,18 @@ $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
 $form.ShowInTaskbar = $false
 $form.TopMost = $true
-$form.BackColor = [System.Drawing.Color]::FromArgb(28,29,32)
-$form.Size = [System.Drawing.Size]::new(650,38)
+$form.BackColor = [System.Drawing.Color]::FromArgb(25,26,29)
+$form.Size = [System.Drawing.Size]::new(454,38)
 $tip = [System.Windows.Forms.ToolTip]::new()
 $script:slots = @()
 for ($i = 0; $i -lt 2; $i++) {
     $label = [System.Windows.Forms.Label]::new()
-    $label.Location = [System.Drawing.Point]::new(($i * 230),0)
-    $label.Size = [System.Drawing.Size]::new(230,38)
+    $label.Location = [System.Drawing.Point]::new(($i * $script:priceWidth),0)
+    $label.Size = [System.Drawing.Size]::new($script:priceWidth,38)
     $label.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
     $label.ForeColor = [System.Drawing.Color]::White
-    $label.Font = [System.Drawing.Font]::new('Segoe UI',9,[System.Drawing.FontStyle]::Bold)
+    $label.Font = $script:priceFonts[0]
+    $label.AutoEllipsis = $true
     $label.Cursor = [System.Windows.Forms.Cursors]::Hand
     $label.Tag = $i
     $label.Text = $script:selected[$i].Replace('USDT','') + ' ...'
@@ -104,7 +119,7 @@ for ($i = 0; $i -lt 2; $i++) {
 }
 $newsLabel = [System.Windows.Forms.Label]::new()
 $newsLabel.Location = [System.Drawing.Point]::new(0,0)
-$newsLabel.Size = [System.Drawing.Size]::new(460,38)
+$newsLabel.Size = [System.Drawing.Size]::new((2*$script:priceWidth),38)
 $newsLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
 $newsLabel.ForeColor = [System.Drawing.Color]::FromArgb(255,210,90)
 $newsLabel.Font = [System.Drawing.Font]::new('Microsoft YaHei UI',9,[System.Drawing.FontStyle]::Bold)
@@ -112,10 +127,11 @@ $newsLabel.Cursor = [System.Windows.Forms.Cursors]::Hand
 $newsLabel.Visible = $false
 $form.Controls.Add($newsLabel)
 $clockLabel = [System.Windows.Forms.Label]::new()
-$clockLabel.Size = [System.Drawing.Size]::new(190,38)
+$clockLabel.Size = [System.Drawing.Size]::new($script:clockWidth,38)
 $clockLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
 $clockLabel.ForeColor = [System.Drawing.Color]::LightGray
-$clockLabel.Font = [System.Drawing.Font]::new('Microsoft YaHei UI',9,[System.Drawing.FontStyle]::Bold)
+$clockLabel.Font = $script:clockFonts[0]
+$clockLabel.AutoEllipsis = $true
 $clockLabel.Text = '美股时间计算中'
 $form.Controls.Add($clockLabel)
 $tip.SetToolTip($clockLabel,'美股常规交易时段倒计时（纽约时间）；临时休市请以交易所公告为准。')
@@ -145,15 +161,44 @@ function Save-Settings {
 }
 function Update-Size {
     $script:displayCount=[Math]::Min($script:visibleCount,$script:watchlist.Count)
-    $priceWidth=230*$script:displayCount
-    for ($n=0; $n -lt 2; $n++) { $script:slots[$n].label.Visible = ($n -lt $script:displayCount -and $null -eq $script:activeNews) }
+    $gap=if ($script:watchlist.Count -le 2) { $script:cardGap } else { 0 }
+    $back=if ($gap -gt 0) { [System.Drawing.Color]::FromArgb(39,40,44) } else { $form.BackColor }
+    $priceWidth=$script:priceWidth*$script:displayCount+$gap*($script:displayCount-1)
+    for ($n=0; $n -lt 2; $n++) {
+        $script:slots[$n].label.Location=[System.Drawing.Point]::new(($n*($script:priceWidth+$gap)),0)
+        $script:slots[$n].label.BackColor=$back
+        $script:slots[$n].label.Visible = ($n -lt $script:displayCount -and $null -eq $script:activeNews)
+    }
     $newsLabel.Size=[System.Drawing.Size]::new($priceWidth,38)
+    $newsLabel.BackColor=$back
     $newsLabel.Visible=($null -ne $script:activeNews)
     if ($newsLabel.Visible) { $newsLabel.BringToFront() }
-    $clockLabel.Location=[System.Drawing.Point]::new($priceWidth,0)
-    $form.Size = [System.Drawing.Size]::new(($priceWidth+190),38)
+    $clockLabel.Location=[System.Drawing.Point]::new(($priceWidth+$gap),0)
+    $clockLabel.BackColor=$back
+    $form.Size = [System.Drawing.Size]::new(($priceWidth+$gap+$script:clockWidth),38)
     $oneItem.Checked = ($script:visibleCount -eq 1)
     $twoItem.Checked = ($script:visibleCount -eq 2)
+}
+function Set-FittingText($label,[string]$text,$fonts) {
+    foreach ($font in $fonts) {
+        if ([System.Windows.Forms.TextRenderer]::MeasureText($text,$font).Width -le ($label.Width-4)) {
+            $label.Font=$font; $label.Text=$text; return $true
+        }
+    }
+    return $false
+}
+function Set-QuoteText($label,[string]$symbol,[string]$price,[string]$percent) {
+    $single='{0} {1} {2}' -f $symbol,$price,$percent
+    $singleLineFonts=@($script:priceFonts | Select-Object -First 3)
+    if (Set-FittingText $label $single $singleLineFonts) { return }
+    $twoLines='{0}`n{1} {2}' -f $symbol,$price,$percent
+    $twoLines=$twoLines.Replace('`n',"`n")
+    foreach ($font in $script:priceFonts) {
+        $first=[System.Windows.Forms.TextRenderer]::MeasureText($symbol,$font).Width
+        $second=[System.Windows.Forms.TextRenderer]::MeasureText(($price+' '+$percent),$font).Width
+        if ([Math]::Max($first,$second) -le ($label.Width-4)) { $label.Font=$font; $label.Text=$twoLines; return }
+    }
+    $label.Font=$script:priceFonts[-1]; $label.Text=$twoLines
 }
 function Move-ToScreenTop {
     $area=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -234,7 +279,8 @@ function Update-MarketClock {
         $span=[timespan]::FromSeconds($clock.seconds)
         if ($span.Days -gt 0) { $remaining='{0}天{1:00}:{2:00}:{3:00}' -f $span.Days,$span.Hours,$span.Minutes,$span.Seconds }
         else { $remaining='{0:00}:{1:00}:{2:00}' -f $span.Hours,$span.Minutes,$span.Seconds }
-        $clockLabel.Text='美股'+$clock.status+' '+$remaining
+        $clockText='美股'+$clock.status+' '+$remaining
+        if (-not (Set-FittingText $clockLabel $clockText $script:clockFonts)) { $clockLabel.Font=$script:clockFonts[-1]; $clockLabel.Text=$clockText }
         $clockLabel.ForeColor=[System.Drawing.Color]::LightGray
         $note=if ($clock.early -and $clock.status -eq '收盘') { '（提前收盘）' } else { '' }
         $tip.SetToolTip($clockLabel,('纽交所常规时段{0}{1}，纽约时间 {2:yyyy-MM-dd HH:mm}。临时停市请以交易所公告为准。' -f $clock.status,$note,$clock.target))
@@ -316,6 +362,7 @@ function Sync-WatchSymbols {
             $slot=$script:slots[$n]
             if ($null -ne $slot.cancel) { $slot.cancel.Cancel(); $slot.cancel.Dispose(); $slot.cancel=$null; $slot.task=$null }
             $slot.label.Text=$next[$n].Substring(0,$next[$n].Length-4)+' ...'
+            $slot.label.Font=$script:priceFonts[0]
             $slot.label.ForeColor=[System.Drawing.Color]::White
             $slot.lastGood=$null
             $slot.next=[datetime]::MinValue
@@ -449,12 +496,14 @@ function Update-NewsMarquee {
     if ($null -eq $script:activeNews) { return }
     $text=('【金十 '+$script:activeNews.symbol+'】'+$script:activeNews.text+'　点击查看原文　　')
     if ($text.Length -eq 0) { return }
-    $width=if ($script:displayCount -eq 1) { 18 } else { 35 }
-    $count=[Math]::Min($width,$text.Length)
+    $count=[Math]::Min(40,$text.Length)
     $joined=$text+$text
     $start=$script:newsOffset % $text.Length
+    if ([char]::IsLowSurrogate($text[$start])) { $start=($start+1)%$text.Length }
+    while ($count -gt 1 -and [System.Windows.Forms.TextRenderer]::MeasureText($joined.Substring($start,$count),$newsLabel.Font).Width -gt ($newsLabel.Width-8)) { $count-- }
+    if ($count -gt 1 -and [char]::IsHighSurrogate($joined[$start+$count-1])) { $count-- }
     $newsLabel.Text=$joined.Substring($start,$count)
-    $script:newsOffset=($script:newsOffset+1)%$text.Length
+    $script:newsOffset=($start+1)%$text.Length
 }
 function Start-Jin10Request {
     if ($null -ne $script:newsTask) { return }
@@ -538,10 +587,12 @@ $timer.Add_Tick({
                     $change=[decimal]::Parse([string]$data.priceChangePercent,[System.Globalization.CultureInfo]::InvariantCulture)
                     $sign=if ($change -gt 0){'+'}else{''}
                     $price=$amount.ToString('#,##0.00########',[System.Globalization.CultureInfo]::InvariantCulture)
-                    $slot.label.Text='{0} {1} {2}{3:N2}%' -f $slot.requested.Replace('USDT',''),$price,$sign,$change
+                    $percent='{0}{1:N2}%' -f $sign,$change
+                    $base=$slot.requested.Substring(0,$slot.requested.Length-4)
+                    Set-QuoteText $slot.label $base $price $percent
                     if ($change -gt 0) {$slot.label.ForeColor=[System.Drawing.Color]::FromArgb(14,203,129)} elseif ($change -lt 0) {$slot.label.ForeColor=[System.Drawing.Color]::FromArgb(246,70,93)} else {$slot.label.ForeColor=[System.Drawing.Color]::White}
                     $slot.lastGood=[datetime]::Now
-                    $tip.SetToolTip($slot.label,('币安 {0} USDT 永续合约：最新成交价和滚动 24 小时涨跌幅，约 2 秒刷新，更新于 {1:HH:mm:ss}。左键选择品种，右键设置。' -f $slot.requested.Replace('USDT',''),$slot.lastGood))
+                    $tip.SetToolTip($slot.label,('币安 {0}USDT 永续：{1} USDT，24 小时 {2}。约 2 秒刷新，更新于 {3:HH:mm:ss}。左键选择品种，右键设置。' -f $base,$price,$percent,$slot.lastGood))
                 }
             } catch {
                 if ($slot.requested -eq $script:selected[$i]) {
